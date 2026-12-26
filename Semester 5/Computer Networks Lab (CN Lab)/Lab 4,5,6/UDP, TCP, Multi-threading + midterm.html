@@ -1,0 +1,504 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Socket Programming Exam Guide</title>
+<meta name="claude:search" content="A study guide to Python UDP, TCP and multithreading. It explains the concepts with diagrams and gives commented solutions to lab and midterm socket programming problems.">
+<style>
+:root{--bg:#f6f8fb;--fg:#172033;--code:#e8edf5;--hi:#0b62c4}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#111826;--fg:#e4eaf5;--code:#1c2638;--hi:#6fb6ff;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#111826;--fg:#e4eaf5;--code:#1c2638;--hi:#6fb6ff}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,sans-serif}
+main{max-width:52rem;margin:auto;padding:1rem}
+h2{color:var(--hi);border-top:3px solid;padding-top:1rem;margin-top:2.5rem}
+pre{background:var(--code);padding:.8rem;overflow-x:auto;font-size:13px;line-height:1.5;border-radius:6px}
+a{color:var(--hi);margin-right:.8rem}svg{width:100%;color:var(--fg)}svg text{fill:currentColor;font-size:13px}
+pre,.x code{background:#1e1e1e;color:#d4d4d4;font-family:Consolas,monospace;white-space:pre}
+.k{color:#569cd6}.c{color:#6a9955}.s{color:#ce9178}.n{color:#b5cea8}.f{color:#dcdcaa}.w{color:#c586c0}
+.x{margin:0 0 1.2rem}.x code{display:block;overflow-x:auto;padding:.4rem .6rem;font-size:12px;border-radius:6px;margin-top:.8rem}.x p{margin:.3rem 0}.flow{font-weight:700}
+</style></head><body><main>
+<h1>Sockets and threads: your exam guide</h1>
+<p><a href="#basics">Basics</a><a href="#l4">Lab 4</a><a href="#l5">Lab 5</a><a href="#l6">Lab 6</a><a href="#q1">Q1</a><a href="#q2">Q2</a><a href="#link">How it links</a></p>
+
+<h2 id="basics">The ideas</h2>
+<p><b>Server</b>: a shopkeeper who waits. <b>Client</b>: a customer who starts the talk. <b>Socket</b>: your phone for the network. <b>IP address</b>: which computer. <b>Port</b>: which program on that computer. <code>127.0.0.1</code> means "this same computer".</p>
+<p><b>UDP</b> is like posting letters: no connection, and a letter may be lost or arrive out of order. <b>TCP</b> is like a phone call: connect first, then bytes arrive in order.</p>
+<svg viewBox="0 0 360 200" role="img" aria-label="UDP and TCP message flow"><g stroke="currentColor" fill="none"><path d="M20 45H150M150 75H20M210 45H340M340 70H210M210 95H340M340 135H210M210 170H340"/></g>
+<text x="60" y="15">UDP</text><text x="255" y="15">TCP</text><text x="5" y="32">client</text><text x="115" y="32">server</text><text x="40" y="40">request →</text><text x="50" y="70">← reply</text>
+<text x="220" y="40">SYN →</text><text x="265" y="65">← SYN-ACK</text><text x="220" y="90">ACK → (connected)</text><text x="220" y="130">← data both ways →</text><text x="220" y="165">close (FIN)</text></svg>
+
+<h3>UDP, line by line</h3>
+<pre>import socket                                 # Python's networking toolbox
+s = socket.socket(socket.AF_INET,             # AF_INET = IPv4 addresses
+                  socket.SOCK_DGRAM)          # DGRAM = UDP
+server_address = ('127.0.0.1', 2000)          # WE choose this: (IP, port), a tuple
+s.bind(server_address)                        # SERVER only: "deliver port 2000 to me"
+data, client_address = s.recvfrom(2048)       # wait; get bytes AND who sent them
+s.sendto("hi".encode(), client_address)       # reply to that sender
+# data.decode() turns bytes into text; 2048 = most bytes to accept
+# A client skips bind: the OS gives it a free port on its first sendto</pre><script type="text/plain">1 Load Python's socket library. Without it there is no networking.
+2-3 Make the socket object s. AF_INET picks IPv4; SOCK_DGRAM picks UDP.
+4 A variable WE create. It is not built in. '127.0.0.1' is this computer; 2000 is a port we picked (use 1024-65535).
+5 Server claims that address, so the OS delivers port 2000's packets here.
+6 Program pauses until a packet arrives. Returns two things: the bytes, and the sender's (IP, port).
+7 encode() turns text into bytes. The second input says where to send it.
+8-9 Notes: decode() is the reverse of encode(); clients get a port automatically.</script>
+<h3>TCP, line by line</h3>
+<pre>s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)  # STREAM = TCP
+s.bind(('127.0.0.1', 10000))        # server: claim the port
+s.listen()                          # server: start accepting calls
+conn, addr = s.accept()             # wait; conn is a NEW socket for this one client
+conn.recv(1024)                     # read up to 1024 bytes (b'' = they left)
+conn.sendall(b"hi")                 # send every byte
+# client side: s.connect(('127.0.0.1', 10000))  -> the SERVER's address</pre><script type="text/plain">1 SOCK_STREAM means TCP.
+2 Double brackets: the outer pair calls bind, the inner pair is the (IP, port) tuple.
+3 Switch to waiting-for-callers mode. Only TCP has this.
+4 Pauses until a client connects. conn talks to that client; s keeps waiting for others.
+5 Read at most 1024 bytes. An empty result means the client closed.
+6 b"..." is already bytes. sendall keeps sending until everything has gone.
+7 connect() performs the three-way handshake with the server.</script>
+<p><b>Trap:</b> TCP has no message boundaries. Two sends can arrive glued together. My code ends every message with a newline and reads with <code>readline()</code>. Also, your manuals use Python 2 (<code>print &gt;&gt;sys.stderr</code>); it fails in Python 3.</p>
+
+<h3>Multithreading</h3>
+<p><code>accept()</code> and reading both <b>block</b> (they wait). With one worker, client 2 waits until client 1 leaves. A <b>thread</b> is an extra worker: one per client.</p>
+<svg viewBox="0 0 360 130" role="img" aria-label="Main thread creating one thread per client"><g stroke="currentColor" fill="none"><rect x="5" y="45" width="110" height="40"/><rect x="220" y="5" width="135" height="35"/><rect x="220" y="90" width="135" height="35"/><path d="M115 55L220 22M115 75L220 108"/></g><text x="12" y="70">main: accept()</text><text x="228" y="27">thread → client 1</text><text x="228" y="112">thread → client 2</text></svg>
+<pre>t = threading.Thread(target=handle, args=(conn,))  # handle = the job; (conn,) = its input
+t.start()        # run it now, alongside everything else
+t.join()         # wait for it to finish (a forever-server doesn't need this)
+lock = threading.Lock()
+with lock:       # only ONE thread inside at a time (stops double booking)
+    pass</pre><script type="text/plain">1 Describe a worker: run handle(conn). The comma makes (conn,) a tuple.
+2 Start the worker. The main program carries on immediately.
+3 Pause here until that worker finishes.
+4 One lock shared by all threads.
+5-6 Take the lock, run the block, release it automatically. pass means "do nothing".</script>
+
+<h3>One TCP client for Lab 6 and Q2 (client.py)</h3>
+<pre>import socket, threading, os
+s = socket.create_connection(('127.0.0.1', 10000))  # make TCP socket + connect
+f = s.makefile('r')                 # lets us read line by line
+def listen():                       # a thread, so broadcasts show while you type
+    for line in f:                  # ends when the server closes
+        print(line, end='')
+    os._exit(0)                     # quit the whole program
+threading.Thread(target=listen, daemon=True).start()
+while True:
+    s.sendall((input() + '\n').encode())   # newline = end of message</pre><script type="text/plain">1 socket for network, threading to do two jobs, os to quit.
+2 Makes a TCP socket and connects it in one step.
+3 Wraps the socket like a file so we can read one line at a time.
+4-6 The listening job: print every line the server sends. end='' avoids double newlines.
+7 Server closed, so end the whole program, including the waiting input().
+8 Run listen in a background thread. daemon means it won't keep the program alive.
+9-10 Main thread: wait for typing, add a newline, turn into bytes, send.</script>
+
+<h2 id="l4">Lab 4: an attendance desk</h2><h3>What it is about</h3><p>Students send one short message to check in, check out or ask a grade, and the server keeps the register.</p><h3>Why UDP?</h3><p>Each request fits in one packet, so setting up a connection would be wasted effort. The price: packets can vanish, so the client needs a timeout.</p><h3>Flow to remember</h3><p class="flow">receive → read the command → update the list → reply</p>
+<p>UDP fits: each request is one small message. Python's <code>list.remove</code> moves later students up automatically.</p>
+<pre># server.py
+import socket, re
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(('127.0.0.1', 2000))
+present = []                                     # the attendance "database"
+grades = {'22-1234': {'OOP': 'A', 'CN': 'B+'}}   # sample records
+while True:                                      # never restarts
+    data, who = s.recvfrom(2048)
+    try:
+        msg = data.decode().strip().upper()
+        # 2 digits, dash, 4 digits, dash, letters. ( ) captures the parts
+        m = re.fullmatch(r'(\d\d-\d{4})-([A-Z]+)', msg)
+        if not m:
+            reply = 'Wrong format. Use YY-AAAA-CI, -CO or -SUBJECT'
+        else:
+            roll, cmd = m.groups()
+            if cmd == 'CI':
+                if roll in present:
+                    reply = 'You are already here.'
+                else:
+                    present.append(roll)
+                    reply = f'Welcome Student {roll}'
+            elif cmd == 'CO':
+                if roll in present:
+                    present.remove(roll)         # others shift up
+                    reply = f'Good Bye Student {roll}! Have a nice day.'
+                else:
+                    reply = "You didn't check in today. Contact System Administrator."
+            else:                                # GPA/grade inquiry
+                g = grades.get(roll, {}).get(cmd)
+                reply = f'{cmd}: {g}' if g else 'No record found'
+            if cmd in ('CI', 'CO'):
+                print(list(enumerate(present, 1)))   # numbered database
+    except UnicodeDecodeError:
+        reply = 'Unreadable message'
+    s.sendto(reply.encode(), who)
+
+# client.py (use it for Q1 too)
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(3)                  # UDP can lose packets: don't wait forever
+while True:
+    msg = input('> ').strip()
+    if msg.lower() == 'exit': break
+    if not msg: continue
+    try:
+        s.sendto(msg.encode(), ('127.0.0.1', 2000))
+        print(s.recvfrom(65535)[0].decode())
+    except socket.timeout:
+        print('No reply. Check with List before retrying.')
+    except OSError as e:         # e.g. server not running
+        print('Network error:', e)
+s.close()</pre><script type="text/plain">1-2 File name, then libraries. re does pattern matching.
+3-4 UDP socket bound to port 2000.
+5 Empty list: who is checked in right now.
+6 Dictionary inside a dictionary: roll number, then subject, then grade.
+7-8 Loop forever and wait for a request.
+9 Start of the safety net for bad input.
+10-12 Bytes to text, trim spaces, make capitals, then check the pattern.
+13-14 None means the pattern did not match: explain the right format.
+15-16 Otherwise take the two captured pieces: roll number and command.
+17-19 Check in, but refuse a second check in.
+20-22 Add to the list and welcome the student.
+23-26 Check out: only if present. remove() closes the gap in the list.
+27-28 Never checked in: send the required error.
+29-31 Any other command is a subject. get() returns nothing instead of crashing if missing.
+32-33 After CI or CO, print the database numbered from 1, as the lab requires.
+34-35 If the bytes are not text, reply politely and keep running.
+36 One place that sends whatever reply was chosen.
+38-40 Client file: a UDP socket, no bind.
+41 Give up waiting after 3 seconds.
+42-45 Keep asking. 'exit' stops; empty input is skipped.
+46-48 Send to the server, wait, print. [0] is the data part of (data, address).
+49-50 The 3 seconds passed. The request or the reply may be lost.
+51-53 Show other network errors; close the socket when the loop ends.</script>
+
+<h2 id="l5">Lab 5: your first TCP conversation</h2><h3>What it is about</h3><p>The client greets with an ID, or sends a sentence that server and client each transform.</p><h3>Why TCP?</h3><p>A sentence must arrive complete and in order. TCP connects first, resends lost bytes and keeps them in order. The server loops so it survives after a client leaves.</p><h3>Flow to remember</h3><p class="flow">listen → accept → recv → process → send → close</p>
+<p>One server handles both tasks, one client at a time, forever.</p>
+<pre># server.py
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.bind(('127.0.0.1', 10000))
+s.listen()
+while True:                              # serve clients one after another
+    conn, addr = s.accept()
+    with conn:                           # closes conn automatically
+        msg = conn.recv(1024).decode().strip()
+        head = 'Hello I am client and My id is '
+        if msg.startswith(head):
+            i = msg[len(head):]          # text after the fixed part
+            ok = len(i) == 1 and i in '0123456789'
+            reply = f'Hello I am server. Your received id is {i}' if ok else 'ID must be 0-9'
+        else:                            # reverse words that HAVE a vowel
+            reply = ' '.join(w[::-1] if set('aeiou') & set(w.lower()) else w
+                             for w in msg.split())   # [::-1] = reverse
+            print(reply)
+        conn.sendall(reply.encode())
+
+# client.py
+import socket
+s = socket.create_connection(('127.0.0.1', 10000))
+msg = input('Message: ')
+s.sendall(msg.encode())
+reply = s.recv(1024).decode()
+if not msg.startswith('Hello I am client'):   # reverse words with NO vowel
+    reply = ' '.join(w if set('aeiou') & set(w.lower()) else w[::-1]
+                     for w in reply.split())
+print(reply)
+s.close()</pre><script type="text/plain">1-2 Server file and library.
+3-5 TCP socket, claim port 10000, listen.
+6-7 Forever: wait for the next client.
+8 with closes the connection when the block ends.
+9 Receive, decode, trim. Fine for one short lab message.
+10-11 Is this the greeting from task 1?
+12 Slice off the fixed words; what remains is the ID.
+13 Valid only if exactly one character and it is a digit.
+14 One-line if/else choosing the reply.
+15-17 Task 2: split into words; reverse a word if it shares a letter with 'aeiou'; join with spaces.
+18-19 Show the result on the server, then send it back.
+21-23 Client file: connect to the server.
+24-25 Read your sentence and send it.
+26 Wait for the answer.
+27-29 For task 2, reverse the words with NO vowel (the opposite test).
+30-31 Display and close.</script>
+<p><b>Viva changes:</b> for words containing all letters of "computer", use the condition <code>set('computer') &lt;= set(w.lower())</code>. To invert only sentences containing the word, split on <code>.</code> and invert a sentence only if <code>'computer' in sentence.lower().split()</code>.</p>
+
+<h2 id="l6">Lab 6: an online polling station</h2><h3>What it is about</h3><p>The server checks a voter's identity, shows candidates and records one vote each.</p><h3>Why multithreading?</h3><p>Voting involves waiting for a person to type. Without threads, one slow voter blocks everyone. With threads, two can act at the same instant, so shared data needs a lock. That clash is called a race condition.</p><h3>Flow to remember</h3><p class="flow">accept → new thread → verify → vote → save</p>
+<p>Needs <code>Voters_List.txt</code> and <code>Candidates_List.txt</code> (the manual also spells it Candidate_List; match your file). Run with the shared client. The lock stops one person voting twice from two windows. The practice tasks (constituency, ranked voting) are not included.</p>
+<pre># server.py
+import socket, threading, re, os
+lock = threading.Lock()
+voters = {l.strip() for l in open('Voters_List.txt') if l.strip()}   # "Name/CNIC"
+cands = {}                                    # symbol -> name
+for l in open('Candidates_List.txt'):
+    p = re.split(r'\t|\s{2,}', l.strip())     # split on tab or 2+ spaces
+    if len(p) == 2: cands[p[1].lower()] = p[0]
+voted = set()                                 # CNICs that already voted
+if os.path.exists('votes.txt'):               # remember after restart
+    voted = {l.split('/')[1] for l in open('votes.txt')}
+
+def handle(conn):
+    with conn, conn.makefile('r') as f:
+        def say(t): conn.sendall((t + '\n').encode())
+        def ask(t):
+            say(t)
+            return f.readline().strip()
+        try:
+            name, cnic = ask('Name:'), ask('CNIC:')
+            if f'{name}/{cnic}' not in voters: return say('Not a registered voter')
+            if cnic in voted: return say('You already voted')
+            for sym, who in cands.items(): say(f'{who} - {sym}')
+            sym = ask('Type the poll symbol:').lower()
+            if sym not in cands: return say('Invalid symbol')
+            with lock:                        # check AND save together
+                if cnic in voted: return say('You already voted')
+                with open('votes.txt', 'a') as out:
+                    out.write(f'{name}/{cnic}/{sym}\n')
+                voted.add(cnic)
+            say('Vote recorded')
+        except OSError:
+            print('A voter disconnected')
+
+s = socket.create_server(('127.0.0.1', 10000))   # socket + bind + listen
+while True:
+    conn, _ = s.accept()
+    threading.Thread(target=handle, args=(conn,), daemon=True).start()</pre><script type="text/plain">1-2 re splits the candidate lines; os checks whether a file exists.
+3 Lock to protect voting.
+4 A set of "Name/CNIC" strings: very quick to search.
+5-8 Read each candidate, split name from symbol, store symbol -> name.
+9-11 Load earlier voters so restarting does not allow a second vote.
+13-14 Job of one thread: serve one voter. with closes everything at the end.
+15 Helper: send one line.
+16-18 Helper: ask a question and return the typed answer.
+19-20 Ask for name and CNIC.
+21 Authentication: the exact pair must be in the file.
+22 Quick early check for a repeat voter.
+23 Show each candidate with the symbol.
+24-25 Read the choice; lower() ignores capitals.
+26-27 Lock, then check AGAIN: a second window may have voted while this one was typing.
+28-30 'a' appends to the file; remember the CNIC.
+31-33 Confirm, or report a dropped connection.
+35 create_server does socket, bind and listen together.
+36-38 Accept each voter and give them their own thread.</script>
+
+<h2 id="q1">Q1: a warehouse notebook</h2><h3>What it is about</h3><p>Clients add, remove and list stock. Most marks are for correct rules and error replies.</p><h3>Why UDP?</h3><p>The server remembers the inventory, not the connections. It handles one datagram at a time, so no two updates can collide and no lock is needed.</p><h3>Flow to remember</h3><p class="flow">receive → split into words → check → update → reply</p>
+<p>Plan: a dictionary holds <code>item → count</code>; a list <code>history</code> remembers which item each <b>successful</b> add/remove touched. "Not Modified 3" = all items minus those in the last 3 history entries. Many clients work without threads, because UDP gets one datagram at a time, each with its sender's address. Use the Lab 4 client.</p>
+<pre># server.py
+import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.bind(('127.0.0.1', 2000))
+inv, history = {}, []
+
+def plural(name, n):
+    return name if n == 1 or name.endswith('s') else name + 's'
+
+def process(msg):
+    p = msg.lower().split()            # lower() = case insensitive
+    if p == ['list']:
+        out = ', '.join(f'{k} {v}' for k, v in inv.items()) or 'Inventory is empty'
+        print(out)
+        return out
+    if len(p) == 3 and p[:2] == ['not', 'modified']:
+        if p[2] not in ('1', '2', '3', '4', '5'): return 'N must be 1 to 5'
+        recent = set(history[-int(p[2]):])     # last n entries
+        names = ', '.join(k for k in inv if k not in recent) or 'none'
+        out = f'Items not modified for last {p[2]} successful add/remove commands: {names}'
+        print(out)
+        return out
+    if len(p) >= 3 and p[0] in ('add', 'remove'):
+        name = ' '.join(p[1:-1])       # names may have spaces: "ballpoint pen"
+        try:
+            n = int(p[-1])             # last word is the number
+        except ValueError:
+            return 'Count must be a whole number'
+        if not 1 <= n <= 100: return 'Item count should be between 1 and 100 inclusive'
+        have = inv.get(name, 0)
+        if p[0] == 'add':
+            if have + n > 100: return f'Count would exceed 100 (currently {have})'
+            inv[name] = have + n
+            history.append(name)
+            return f'Added {n} {plural(name, n)} in inventory'
+        if have == 0: return f'{name} is not in inventory'
+        if n > have: return f'Not enough {plural(name, 2)}'
+        inv[name] = have - n
+        if inv[name] == 0: del inv[name]       # below 1: remove item
+        history.append(name)
+        return f'Removed {n} {plural(name, n)} from inventory'
+    return 'Wrong command'
+
+while True:                            # server always runs
+    try:
+        data, who = s.recvfrom(1024)
+        s.sendto(process(data.decode()).encode(), who)
+    except UnicodeDecodeError:
+        s.sendto(b'Unreadable message', who)
+    except OSError as e:
+        print('Network error:', e)</pre><script type="text/plain">1-4 UDP server on port 2000.
+5 inv: item -> count. history: names touched by successful changes, oldest first.
+7-8 Add an 's' only when the count is not 1.
+10-11 Handle one message: lowercase it and split into words.
+12-15 'list': build "name count" pairs, print on the server and return.
+16-17 'not modified n': three words, and n must be 1 to 5.
+18 history[-3:] means the last 3 entries.
+19-22 Keep the items that are not among them.
+23-24 add/remove: the middle words form the item name.
+25-28 The last word must be a number, else explain.
+29 Enforce 1 to 100.
+30 Current stock, 0 if absent.
+31-35 Add: refuse if the total passes 100, else update, record, confirm.
+36-37 Remove: refuse if missing or too few.
+38-39 Subtract; delete the item when none are left.
+40-41 Record the successful change and confirm.
+42 Anything else.
+44-47 Forever: receive, process, send the answer to that same sender.
+48-51 Bad bytes or network errors must not stop the server.</script>
+
+<h2 id="q2">Q2: a cinema box office</h2><h3>What it is about</h3><p>Many users book seats while an admin changes prices and cancels shows.</p><h3>Why TCP with threads and a lock?</h3><p>The server must keep each client connected to push broadcasts. Booking is check then subtract: without a lock, two users could both buy the last seat.</p><h3>Flow to remember</h3><p class="flow">login → menu → choose → bill → y → lock → re-check → save</p>
+<p>Use the shared client. Commands: <code>show</code>, <code>2 20</code>, <code>exit</code>; admin (0000): <code>price 2 600</code>, <code>remove 2</code>. The paper's file format is unclear, so I assume each movie line is <code>number/name/price/tickets</code>:</p>
+<pre>2
+1/Donkey King/500/50
+2/Avengers/1000/40</pre>
+<pre># server.py (start bookingRecord.txt with a single line: 0)
+import socket, threading
+lock = threading.RLock()     # protects data; same thread may take it twice
+online = {}                  # cnic -> connection (for broadcasts)
+movies, records = {}, {}     # {no:[name,price,left]}, {cnic:{no:qty}}
+for l in open('movieTicketsInfo.txt').read().split('\n')[1:]:   # skip count
+    if l:
+        no, name, price, left = l.split('/')
+        movies[int(no)] = [name, int(price), int(left)]
+for l in open('bookingRecord.txt').read().split('\n')[1:]:
+    if l:
+        cnic, nos, qtys = l.split('/')
+        records[cnic] = {int(a): int(b) for a, b in zip(nos.split(','), qtys.split(','))}
+
+def save():                  # rewrite both files
+    with open('movieTicketsInfo.txt', 'w') as f:
+        f.write(f'{len(movies)}\n')
+        for no, (name, price, left) in movies.items():
+            f.write(f'{no}/{name}/{price}/{left}\n')
+    with open('bookingRecord.txt', 'w') as f:
+        f.write(f'{len(records)}\n')
+        for c, r in records.items():          # ONE line per CNIC
+            f.write(f"{c}/{','.join(map(str, r))}/{','.join(map(str, r.values()))}\n")
+
+def send(conn, text):
+    with lock:               # two threads must not mix their messages
+        try: conn.sendall((text + '\n').encode())
+        except OSError: pass # that client has gone
+
+def menu(conn):
+    with lock:
+        rows = [f'[{n}] {m[0]} {m[1]} ({m[2]} left)' for n, m in movies.items()]
+    send(conn, '--- WELCOME to the Movie World ---\nIn theaters:\n' + '\n'.join(rows))
+
+def admin(conn, p):
+    with lock:
+        try:
+            no = int(p[1])
+            name = movies[no][0]
+            if p[0] == 'price' and len(p) == 3 and int(p[2]) > 0:
+                movies[no][1] = int(p[2])
+                news = f'Price of {name} is now {p[2]}'
+            elif p[0] == 'remove' and len(p) == 2:
+                del movies[no]
+                news = f'{name} has been cancelled'
+            else: return send(conn, 'Wrong command')
+        except (ValueError, KeyError, IndexError):
+            return send(conn, 'Wrong command or movie number')
+        save()
+        for c, other in online.items():
+            send(other, news)                 # broadcast to everyone
+            if no in records.get(c, {}):      # extra notice to bookers
+                send(other, f'NOTICE: this affects your booking of {name}')
+
+def book(conn, f, cnic, p):
+    try:
+        no, qty = map(int, p)
+        name, price, left = movies[no]
+    except (ValueError, KeyError):
+        return send(conn, 'Wrong input or movie not available')
+    if not 0 < qty <= left: return send(conn, 'Tickets not available')
+    send(conn, f'Your Total Bill for the show {name} is {price*qty}.Rs\n'
+               'Press y to proceed or press n to cancel')
+    if f.readline().strip().lower() != 'y':   # no lock while user thinks
+        return send(conn, 'Reservation cancel')
+    with lock:                                # check again, then change
+        m = movies.get(no)
+        if not m or m[1] != price or m[2] < qty:
+            return send(conn, 'Reservation cancel')
+        m[2] -= qty
+        if m[2] == 0: del movies[no]
+        r = records.setdefault(cnic, {})
+        r[no] = r.get(no, 0) + qty
+        save()
+    send(conn, 'Reservation Done')
+
+def handle(conn):
+    cnic = None
+    try:
+        with conn, conn.makefile('r') as f:
+            send(conn, 'Enter 4 digit CNIC:')
+            c = f.readline().strip()
+            with lock:
+                if len(c) != 4 or not c.isdigit() or c in online:
+                    return send(conn, 'Invalid or already logged in')
+                cnic, online[c] = c, conn
+            menu(conn)
+            for line in f:                    # repeat until they leave
+                p = line.lower().split()
+                if p == ['exit']: break
+                if p == ['show']: menu(conn)
+                elif cnic == '0000': admin(conn, p)
+                elif len(p) == 2: book(conn, f, cnic, p)
+                else: send(conn, 'Wrong command')
+    except OSError:
+        print('Client disconnected')
+    finally:
+        if cnic:
+            with lock: online.pop(cnic, None)
+
+s = socket.create_server(('127.0.0.1', 10000))
+while True:
+    conn, _ = s.accept()
+    threading.Thread(target=handle, args=(conn,), daemon=True).start()</pre><script type="text/plain">1-2 Server file and libraries.
+3 RLock lets a thread that already holds it take it again (admin calls send).
+4-5 Who is online, the movies, and each user's bookings.
+6-9 Skip the count line, split each movie by '/', turn numbers into int.
+10-13 Same for records. zip pairs each movie number with its ticket count.
+15-19 Rewrite the movie file: count first, then one line per movie.
+20-23 Rewrite the records: one line per CNIC, numbers joined by commas.
+25-28 Safe send: one thread at a time, ignore dead clients.
+30-33 Build the menu while locked, then send it.
+35-39 Admin command: read the movie number and name.
+40-42 Change the price (must be positive).
+43-45 Or delete the movie.
+46-48 Reject bad commands instead of crashing.
+49-51 Save, then broadcast to all logged-in users.
+52-53 Extra notice to those who booked it.
+55-60 Read movie number and quantity; reject unknown ones.
+61 Are enough seats left?
+62-63 Send the bill (price x quantity) and the question.
+64-65 Wait for y. No lock here, or everyone else would freeze.
+66-69 Lock and re-check: the movie, price or seats may have changed.
+70-71 Reduce seats; remove a sold-out show.
+72-74 Add to this CNIC's record (setdefault creates it the first time) and save.
+75 Success.
+77-80 One thread per client.
+81-86 Login: 4 digits and not already online. Then remember the connection.
+87 Welcome menu.
+88-91 Read commands until exit; 'show' reprints the menu.
+92-94 Admin commands, a booking, or an error.
+95-99 Whatever happens, remove them from the online list.
+101-104 Start the server and give each new client a thread.</script>
+
+<h2 id="link">How it all links</h2>
+<p>Lab 4 (UDP messages) → Q1 is the same loop with a dictionary. Lab 5 (TCP connection) → add threads and you get Lab 6 → add shared changing data, a lock and broadcasts and you get Q2.</p>
+<pre>UDP server: socket → bind → loop(recvfrom → process → sendto)
+UDP client: socket → sendto → recvfrom
+TCP server: socket → bind → listen → loop(accept → thread → recv/sendall)
+TCP client: socket → connect → sendall/recv → close</pre>
+<p><b>Tonight:</b> write those four lines from memory, run Q1 with two clients, then run Q2 and try two users booking the last tickets. Run the server first, each program in its own terminal.</p>
+<script>
+const R=/(#.*)|([fb]?'(?:\\.|[^'\\\n])*'|[fb]?"(?:\\.|[^"\\\n])*")|\b(if|else|elif|for|while|try|except|finally|return|break|continue|with|import|as|pass)\b|\b(def|in|not|and|or|True|False|None|lambda)\b|\b(\d+)\b|\b([A-Za-z_]\w*)(?=\()/g;
+const esc=t=>t.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+const hl=t=>{let o='',p=0;for(const m of t.matchAll(R)){const c=' cswknf'[m.slice(1).findIndex(x=>x!==undefined)+1];o+=esc(t.slice(p,m.index))+`<span class="${c}">${esc(m[0])}</span>`;p=m.index+m[0].length}return o+esc(t.slice(p))};
+document.querySelectorAll('pre').forEach(pre=>{
+const L=pre.textContent.split('\n'),s=pre.nextElementSibling;pre.innerHTML=L.map(hl).join('\n');
+if(!s||s.type!=='text/plain')return;
+const d=document.createElement('div');d.className='x';
+d.innerHTML='<h3>Line by line</h3>'+s.textContent.split('\n').map(r=>{const [,a,b,t]=r.match(/^(\d+)(?:-(\d+))? (.*)/);return `<code>${L.slice(a-1,b||a).map(l=>hl(l.split('  #')[0])).join('\n')}</code><p><b>Line ${a}${b?' to '+b:''}:</b> ${esc(t)}</p>`}).join('');
+s.after(d)});
+</script></main></body></html>
