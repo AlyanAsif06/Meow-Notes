@@ -87,193 +87,304 @@ while True:
 8 Run listen in a background thread. daemon means it won't keep the program alive.
 9-10 Main thread: wait for typing, add a newline, turn into bytes, send.</script>
 
-<h2 id="l4">Lab 4: an attendance desk</h2><h3>What it is about</h3><p>Students send one short message to check in, check out or ask a grade, and the server keeps the register.</p><h3>Why UDP?</h3><p>Each request fits in one packet, so setting up a connection would be wasted effort. The price: packets can vanish, so the client needs a timeout.</p><h3>Flow to remember</h3><p class="flow">receive → read the command → update the list → reply</p>
-<p>UDP fits: each request is one small message. Python's <code>list.remove</code> moves later students up automatically.</p>
-<pre># server.py
-import socket, re
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind(('127.0.0.1', 2000))
-present = []                                     # the attendance "database"
-grades = {'22-1234': {'OOP': 'A', 'CN': 'B+'}}   # sample records
-while True:                                      # never restarts
-    data, who = s.recvfrom(2048)
-    try:
-        msg = data.decode().strip().upper()
-        # 2 digits, dash, 4 digits, dash, letters. ( ) captures the parts
-        m = re.fullmatch(r'(\d\d-\d{4})-([A-Z]+)', msg)
-        if not m:
-            reply = 'Wrong format. Use YY-AAAA-CI, -CO or -SUBJECT'
-        else:
-            roll, cmd = m.groups()
-            if cmd == 'CI':
-                if roll in present:
-                    reply = 'You are already here.'
-                else:
-                    present.append(roll)
-                    reply = f'Welcome Student {roll}'
-            elif cmd == 'CO':
-                if roll in present:
-                    present.remove(roll)         # others shift up
-                    reply = f'Good Bye Student {roll}! Have a nice day.'
-                else:
-                    reply = "You didn't check in today. Contact System Administrator."
-            else:                                # GPA/grade inquiry
-                g = grades.get(roll, {}).get(cmd)
-                reply = f'{cmd}: {g}' if g else 'No record found'
-            if cmd in ('CI', 'CO'):
-                print(list(enumerate(present, 1)))   # numbered database
-    except UnicodeDecodeError:
-        reply = 'Unreadable message'
-    s.sendto(reply.encode(), who)
+<h2 id="l4">Lab 4: check in / check out (UDP)</h2><h3>Problem statement</h3><p>A student sends YY-AAAA-CI to check in or YY-AAAA-CO to check out. Reply "Welcome Student YY-AAAA", "You are already here.", "Good Bye Student YY-AAAA! Have a nice day." or "You didn’t check in today. Contact System Administrator." Print all present students after each request, and never restart the server. Extra task: answer a GPA/grade question for a subject. Here you type 24l-0607-GPA-OOP.</p><h3>Server</h3><pre>import socket
 
-# client.py (use it for Q1 too)
-import socket
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.settimeout(3)                  # UDP can lose packets: don't wait forever
+active_students = []
+student_data = {
+    "24l-0607": {"PF": "A", "DSA": "A+", "OOP": "A+"},
+    "24l-0214": {"PF": "A", "OS": "B-", "FE": "C+"},
+    "24l-0015": {"PF": "B", "CN": "A", "CN LAB": "B+"},
+    "24l-1839": {"PF": "C+", "DB": "B+", "DSA": "A-"}
+}
+
+def show_students():
+    count = 1
+    for student in active_students:
+        print(count, student)
+        count = count + 1
+
+def get_grade(roll_no, subject):
+    if roll_no not in student_data:
+        return "Record not found"
+    grades = student_data[roll_no]
+    if subject not in grades:
+        return "Subject not found"
+    return grades[subject]
+
+def student_checkin(roll_no):
+    if roll_no in active_students:
+        return "You are already here."
+    active_students.append(roll_no)
+    return "Welcome Student " + roll_no
+
+def student_checkout(roll_no):
+    if roll_no not in active_students:
+        return "You didn't check in today. Contact System Administrator."
+    active_students.remove(roll_no)
+    return "Good Bye Student " + roll_no + "! Have a nice day."
+
+def handle_message(text):
+    text = text.strip()
+    data = text.split("-")
+    if len(data) &lt; 3:
+        return "Invalid format."
+    year = data[0].lower()
+    roll_no = year + "-" + data[1]
+    command = data[2].upper()
+    if command == "GPA" and len(data) == 4:
+        subject = data[3].upper()
+        return get_grade(roll_no, subject)
+    if command == "CI" and len(data) == 3:
+        reply = student_checkin(roll_no)
+        show_students()
+        return reply
+    if command == "CO" and len(data) == 3:
+        reply = student_checkout(roll_no)
+        show_students()
+        return reply
+    return "Invalid format."
+
+server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+address = ("127.0.0.1", 2000)
+server.bind(address)
 while True:
-    msg = input('> ').strip()
-    if msg.lower() == 'exit': break
-    if not msg: continue
     try:
-        s.sendto(msg.encode(), ('127.0.0.1', 2000))
-        print(s.recvfrom(65535)[0].decode())
-    except socket.timeout:
-        print('No reply. Check with List before retrying.')
-    except OSError as e:         # e.g. server not running
-        print('Network error:', e)
-s.close()</pre><script type="text/plain">1-2 File name, then libraries. re does pattern matching.
-3-4 UDP socket bound to port 2000.
-5 Empty list: who is checked in right now.
-6 Dictionary inside a dictionary: roll number, then subject, then grade.
-7-8 Loop forever and wait for a request.
-9 Start of the safety net for bad input.
-10-12 Bytes to text, trim spaces, make capitals, then check the pattern.
-13-14 None means the pattern did not match: explain the right format.
-15-16 Otherwise take the two captured pieces: roll number and command.
-17-19 Check in, but refuse a second check in.
-20-22 Add to the list and welcome the student.
-23-26 Check out: only if present. remove() closes the gap in the list.
-27-28 Never checked in: send the required error.
-29-31 Any other command is a subject. get() returns nothing instead of crashing if missing.
-32-33 After CI or CO, print the database numbered from 1, as the lab requires.
-34-35 If the bytes are not text, reply politely and keep running.
-36 One place that sends whatever reply was chosen.
-38-40 Client file: a UDP socket, no bind.
-41 Give up waiting after 3 seconds.
-42-45 Keep asking. 'exit' stops; empty input is skipped.
-46-48 Send to the server, wait, print. [0] is the data part of (data, address).
-49-50 The 3 seconds passed. The request or the reply may be lost.
-51-53 Show other network errors; close the socket when the loop ends.</script>
-
-<h2 id="l5">Lab 5: your first TCP conversation</h2><h3>What it is about</h3><p>The client greets with an ID, or sends a sentence that server and client each transform.</p><h3>Why TCP?</h3><p>A sentence must arrive complete and in order. TCP connects first, resends lost bytes and keeps them in order. The server loops so it survives after a client leaves.</p><h3>Flow to remember</h3><p class="flow">listen → accept → recv → process → send → close</p>
-<p>One server handles both tasks, one client at a time, forever.</p>
-<pre># server.py
-import socket
-s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-s.bind(('127.0.0.1', 10000))
-s.listen()
-while True:                              # serve clients one after another
-    conn, addr = s.accept()
-    with conn:                           # closes conn automatically
-        msg = conn.recv(1024).decode().strip()
-        head = 'Hello I am client and My id is '
-        if msg.startswith(head):
-            i = msg[len(head):]          # text after the fixed part
-            ok = len(i) == 1 and i in '0123456789'
-            reply = f'Hello I am server. Your received id is {i}' if ok else 'ID must be 0-9'
-        else:                            # reverse words that HAVE a vowel
-            reply = ' '.join(w[::-1] if set('aeiou') & set(w.lower()) else w
-                             for w in msg.split())   # [::-1] = reverse
-            print(reply)
-        conn.sendall(reply.encode())
-
-# client.py
-import socket
-s = socket.create_connection(('127.0.0.1', 10000))
-msg = input('Message: ')
-s.sendall(msg.encode())
-reply = s.recv(1024).decode()
-if not msg.startswith('Hello I am client'):   # reverse words with NO vowel
-    reply = ' '.join(w if set('aeiou') & set(w.lower()) else w[::-1]
-                     for w in reply.split())
-print(reply)
-s.close()</pre><script type="text/plain">1-2 Server file and library.
-3-5 TCP socket, claim port 10000, listen.
-6-7 Forever: wait for the next client.
-8 with closes the connection when the block ends.
-9 Receive, decode, trim. Fine for one short lab message.
-10-11 Is this the greeting from task 1?
-12 Slice off the fixed words; what remains is the ID.
-13 Valid only if exactly one character and it is a digit.
-14 One-line if/else choosing the reply.
-15-17 Task 2: split into words; reverse a word if it shares a letter with 'aeiou'; join with spaces.
-18-19 Show the result on the server, then send it back.
-21-23 Client file: connect to the server.
-24-25 Read your sentence and send it.
-26 Wait for the answer.
-27-29 For task 2, reverse the words with NO vowel (the opposite test).
-30-31 Display and close.</script>
-<p><b>Viva changes:</b> for words containing all letters of "computer", use the condition <code>set('computer') &lt;= set(w.lower())</code>. To invert only sentences containing the word, split on <code>.</code> and invert a sentence only if <code>'computer' in sentence.lower().split()</code>.</p>
-
-<h2 id="l6">Lab 6: an online polling station</h2><h3>What it is about</h3><p>The server checks a voter's identity, shows candidates and records one vote each.</p><h3>Why multithreading?</h3><p>Voting involves waiting for a person to type. Without threads, one slow voter blocks everyone. With threads, two can act at the same instant, so shared data needs a lock. That clash is called a race condition.</p><h3>Flow to remember</h3><p class="flow">accept → new thread → verify → vote → save</p>
-<p>Needs <code>Voters_List.txt</code> and <code>Candidates_List.txt</code> (the manual also spells it Candidate_List; match your file). Run with the shared client. The lock stops one person voting twice from two windows. The practice tasks (constituency, ranked voting) are not included.</p>
-<pre># server.py
-import socket, threading, re, os
+        data, client = server.recvfrom(1024)
+        text = data.decode()
+        reply = handle_message(text)
+        message = reply.encode()
+        server.sendto(message, client)
+    except Exception as error:
+        print("Error:", error)</pre><script type="text/plain">1 Load the networking library.
+3 Empty list of students who are checked in.
+4-9 Dictionary: roll number gives that student's subjects and grades.
+11-15 Print the present students, numbered from 1.
+17-23 Look up the student, then the subject. Each missing case has its own message.
+25-29 Refuse a second check in, otherwise add to the end of the list.
+31-35 remove() deletes the student and later students move up by themselves.
+37-41 Cut "24l-0607-CI" at each dash into ["24l", "0607", "CI"]. Fewer than 3 pieces is wrong.
+42-44 Rebuild the roll number. lower() and upper() make typing capitals harmless.
+45-47 A grade question has a 4th piece: the subject.
+48-56 Run check in or check out, print the list, send back the message.
+58-60 Make a UDP socket and claim port 2000 on this computer.
+61-69 Forever: receive bytes, make text, decide, make bytes, send to the sender. An error is printed and the server keeps running.</script><h3>Client</h3><pre>import socket
+client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+address = ("127.0.0.1", 2000)
+client.settimeout(5)
+try:
+    message = input("Enter Message: ")
+    data = message.encode()
+    client.sendto(data, address)
+    response, server = client.recvfrom(1024)
+    text = response.decode()
+    print("Server Message:", text)
+except Exception as error:
+    print("An error occurred:", error)
+client.close()</pre><script type="text/plain">1-3 UDP socket, and the server's address.
+4 UDP can lose packets, so wait 5 seconds at most.
+5-8 Read your text, turn it into bytes, send it.
+9-11 Receive the reply and the sender's address, then show the text.
+12-14 Show any problem, then close.</script><h3>Skeleton: UDP server</h3><ol><li>import socket</li><li>server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</li><li>address = ("127.0.0.1", 2000)</li><li>server.bind(address)</li><li>while True:</li><li>data, client = server.recvfrom(1024)</li><li>text = data.decode()</li><li>process the text and make a reply</li><li>server.sendto(reply.encode(), client)</li></ol><h3>Skeleton: UDP client</h3><ol><li>import socket</li><li>client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</li><li>address = ("127.0.0.1", 2000)</li><li>message = input()</li><li>client.sendto(message.encode(), address)</li><li>data, server = client.recvfrom(1024)</li><li>print(data.decode())</li><li>client.close()</li></ol><h2 id="l5">Lab 5: TCP greeting and word inversion</h2><h3>Problem statement</h3><p>Task 1: the client sends "Hello I am client and My id is 1" (ID 0 to 9) and the server answers "Hello I am server. Your received id is 1". Task 2: the server reverses every word that has a vowel; the client then reverses every word that has no vowel. Both servers run forever.</p><h3>Task 1 server (port 10000)</h3><pre>import socket
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+sock.bind(('localhost', 10000))
+sock.listen(1)
+while True:
+    conn, addr = sock.accept()
+    data = conn.recv(1024)
+    msg = data.decode()
+    words = msg.split()
+    client_id = words[-1]
+    reply = "Hello I am server. Your received id is " + client_id
+    conn.sendall(reply.encode())
+    conn.close()</pre><script type="text/plain">1-2 SOCK_STREAM means TCP.
+3 Lets you restart at once without "address already in use".
+4-5 Claim the port and start waiting for callers.
+6-7 Wait for a client. conn is the line to that one client.
+8-11 Receive, make text, split into words. words[-1] is the last word: the ID.
+12-14 Build the answer, send it, hang up.</script><h3>Task 1 client</h3><pre>import socket
+client_id = input('Enter your id (0-9): ')
+if len(client_id) != 1 or not client_id.isdigit():
+    print('id must be a single digit')
+    raise SystemExit
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+sock.connect(('localhost', 10000))
+msg = 'Hello I am client and My id is ' + client_id
+sock.sendall(msg.encode())
+data = sock.recv(1024)
+print('Server says:', data.decode())
+sock.close()</pre><script type="text/plain">1-5 Stop unless it is exactly one digit.
+6-7 Make a TCP socket and call the server.
+8-12 Send the greeting, receive the answer, show it, close.</script><h3>Task 2 server (port 10001)</h3><pre>import socket
+def has_vowel(word):
+    for letter in word:
+        if letter in 'aeiouAEIOU':
+            return True
+    return False
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+sock.bind(('localhost', 10001))
+sock.listen(1)
+while True:
+    conn, addr = sock.accept()
+    data = conn.recv(4096)
+    text = data.decode()
+    words = text.split()
+    new_words = []
+    for word in words:
+        if has_vowel(word):
+            word = word[::-1]
+        new_words.append(word)
+    result = ' '.join(new_words)
+    print('Server displays:', result)
+    conn.sendall(result.encode())
+    conn.close()</pre><script type="text/plain">1-6 Check letters one by one. One vowel is enough.
+7-13 TCP server on port 10001 receives your sentence.
+14-19 Go word by word. [::-1] reads a word backwards.
+20-23 Glue words with spaces, show, send back, hang up.</script><h3>Task 2 client (uses has_vowel again)</h3><pre>import socket
+def has_vowel(word):
+    for letter in word:
+        if letter in 'aeiouAEIOU':
+            return True
+    return False
+text = input('Enter a string: ')
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+sock.connect(('localhost', 10001))
+sock.sendall(text.encode())
+data = sock.recv(4096)
+reply = data.decode()
+new_words = []
+for word in reply.split():
+    if not has_vowel(word):
+        word = word[::-1]
+    new_words.append(word)
+final = ' '.join(new_words)
+print('Client displays:', final)
+sock.close()</pre><script type="text/plain">1-6 Same vowel test as the server.
+7-12 Send the sentence and receive the server's version.
+13-17 This time reverse the words WITHOUT vowels.
+18-20 Join, show, close.</script><h3>Manual questions</h3><p>Only words with all the letters of "computer": replace <code>has_vowel(word)</code> on the server with <code>set("computer").issubset(word.lower())</code>.</p><p>Only sentences containing "computer":</p><pre>sentences = text.split(".")
+for sentence in sentences:
+    if "computer" in sentence.lower().split():
+        print("invert the words of this sentence")</pre><h3>Skeleton: TCP server</h3><ol><li>import socket</li><li>server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)</li><li>server.bind(("localhost", 10000))</li><li>server.listen(5)</li><li>while True:</li><li>conn, addr = server.accept()</li><li>data = conn.recv(1024)</li><li>text = data.decode()</li><li>conn.sendall(reply.encode())</li><li>conn.close()</li></ol><h3>Skeleton: TCP client</h3><ol><li>import socket</li><li>sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)</li><li>sock.connect(("localhost", 10000))</li><li>sock.sendall(message.encode())</li><li>data = sock.recv(1024)</li><li>print(data.decode())</li><li>sock.close()</li></ol><h2 id="l6">Lab 6: online voting (TCP + threads)</h2><h3>Problem statement</h3><p>The client sends name and CNIC. The server checks them against Voters_List.txt, shows the candidates from Candidates_List.txt, takes a vote by poll symbol, records it in a file and allows one vote per person. It must work for at least 5 clients.</p><h3>Server</h3><pre>import socket
+import threading
+import re
 lock = threading.Lock()
-voters = {l.strip() for l in open('Voters_List.txt') if l.strip()}   # "Name/CNIC"
-cands = {}                                    # symbol -> name
-for l in open('Candidates_List.txt'):
-    p = re.split(r'\t|\s{2,}', l.strip())     # split on tab or 2+ spaces
-    if len(p) == 2: cands[p[1].lower()] = p[0]
-voted = set()                                 # CNICs that already voted
-if os.path.exists('votes.txt'):               # remember after restart
-    voted = {l.split('/')[1] for l in open('votes.txt')}
+voted = set()
+voters = {}
+with open("Voters_List.txt") as f:
+    for line in f:
+        line = line.strip()
+        if "/" in line:
+            name, cnic = line.split("/")
+            voters[cnic] = name.lower()
+candidates = {}
+with open("Candidates_List.txt") as f:
+    for line in f:
+        line = line.strip()
+        parts = re.split(r"\t|\s{2,}", line)
+        if len(parts) == 2:
+            name = parts[0]
+            symbol = parts[1].lower()
+            candidates[symbol] = name
 
-def handle(conn):
-    with conn, conn.makefile('r') as f:
-        def say(t): conn.sendall((t + '\n').encode())
-        def ask(t):
-            say(t)
-            return f.readline().strip()
-        try:
-            name, cnic = ask('Name:'), ask('CNIC:')
-            if f'{name}/{cnic}' not in voters: return say('Not a registered voter')
-            if cnic in voted: return say('You already voted')
-            for sym, who in cands.items(): say(f'{who} - {sym}')
-            sym = ask('Type the poll symbol:').lower()
-            if sym not in cands: return say('Invalid symbol')
-            with lock:                        # check AND save together
-                if cnic in voted: return say('You already voted')
-                with open('votes.txt', 'a') as out:
-                    out.write(f'{name}/{cnic}/{sym}\n')
+def send(f, text):
+    f.write(text + "\n")
+    f.flush()
+
+def handle_client(conn):
+    f = conn.makefile("rw")
+    line = f.readline()
+    line = line.strip()
+    if "/" not in line:
+        send(f, "DENIED Invalid format")
+        conn.close()
+        return
+    name, cnic = line.split("/")
+    if voters.get(cnic) != name.lower():
+        send(f, "DENIED You are not a registered voter")
+        conn.close()
+        return
+    if cnic in voted:
+        send(f, "DENIED You have already voted")
+        conn.close()
+        return
+    menu = "Candidates:"
+    for symbol in candidates:
+        menu = menu + " | " + candidates[symbol] + " (" + symbol + ")"
+    send(f, menu)
+    while True:
+        symbol = f.readline()
+        symbol = symbol.strip().lower()
+        if symbol == "":
+            break
+        if symbol not in candidates:
+            send(f, "RETRY Invalid poll symbol")
+            continue
+        with lock:
+            if cnic in voted:
+                send(f, "DENIED You have already voted")
+            else:
                 voted.add(cnic)
-            say('Vote recorded')
-        except OSError:
-            print('A voter disconnected')
+                with open("votes.txt", "a") as out:
+                    out.write(cnic + " voted for " + symbol + "\n")
+                send(f, "DONE Your vote is recorded")
+        break
+    conn.close()
 
-s = socket.create_server(('127.0.0.1', 10000))   # socket + bind + listen
+server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+server.bind(("127.0.0.1", 5000))
+server.listen(10)
 while True:
-    conn, _ = s.accept()
-    threading.Thread(target=handle, args=(conn,), daemon=True).start()</pre><script type="text/plain">1-2 re splits the candidate lines; os checks whether a file exists.
-3 Lock to protect voting.
-4 A set of "Name/CNIC" strings: very quick to search.
-5-8 Read each candidate, split name from symbol, store symbol -> name.
-9-11 Load earlier voters so restarting does not allow a second vote.
-13-14 Job of one thread: serve one voter. with closes everything at the end.
-15 Helper: send one line.
-16-18 Helper: ask a question and return the typed answer.
-19-20 Ask for name and CNIC.
-21 Authentication: the exact pair must be in the file.
-22 Quick early check for a repeat voter.
-23 Show each candidate with the symbol.
-24-25 Read the choice; lower() ignores capitals.
-26-27 Lock, then check AGAIN: a second window may have voted while this one was typing.
-28-30 'a' appends to the file; remember the CNIC.
-31-33 Confirm, or report a dropped connection.
-35 create_server does socket, bind and listen together.
-36-38 Accept each voter and give them their own thread.</script>
-
-<h2 id="q1">Q1: a warehouse notebook</h2><h3>What it is about</h3><p>Clients add, remove and list stock. Most marks are for correct rules and error replies.</p><h3>Why UDP?</h3><p>The server remembers the inventory, not the connections. It handles one datagram at a time, so no two updates can collide and no lock is needed.</p><h3>Flow to remember</h3><p class="flow">receive → split into words → check → update → reply</p>
+    conn, addr = server.accept()
+    thread = threading.Thread(target=handle_client, args=(conn,))
+    thread.start()</pre><script type="text/plain">1-5 Libraries, one shared lock, and the CNICs that already voted.
+6-12 Read "Name/CNIC" lines into a dictionary: CNIC gives name.
+13-21 Split each line at a tab or 2+ spaces. Symbol gives candidate name.
+23-25 Send one line. flush() pushes it out now.
+27-30 This runs in its own thread. Read the login line.
+31-39 Name and CNIC must match the file.
+40-43 One person, one vote.
+44-47 Build one line listing every candidate.
+48-55 Read the choice. Empty means the client left; a wrong symbol asks again.
+56-65 Only one thread at a time may check and save. This stops a double vote.
+67-73 Each new client gets a new thread, so nobody waits.</script><h3>Client</h3><pre>import socket
+s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+s.connect(("127.0.0.1", 5000))
+f = s.makefile("rw")
+name = input("Enter your name: ")
+cnic = input("Enter your CNIC: ")
+f.write(name + "/" + cnic + "\n")
+f.flush()
+reply = f.readline()
+print(reply)
+if reply.startswith("DENIED"):
+    s.close()
+    raise SystemExit
+while True:
+    symbol = input("Enter poll symbol: ")
+    f.write(symbol + "\n")
+    f.flush()
+    reply = f.readline()
+    print(reply)
+    if not reply.startswith("RETRY"):
+        break
+s.close()</pre><script type="text/plain">1-4 Connect and treat the socket like a file.
+5-10 Send the login and show the answer.
+11-13 Rejected: stop here.
+14-22 Keep asking until the server stops saying RETRY.</script><h3>Practice 1: constituency</h3><p>Store an area with each voter and candidate, then check they match before saving.</p><pre>voter_area = {"43304-2042545-5": "NA1"}
+candidate_area = {"bat": "NA1", "tiger": "NA2"}
+if candidate_area[symbol] != voter_area[cnic]:
+    send(f, "RETRY Not in your constituency")</pre><h3>Practice 2: ranked voting (points method)</h3><p>The voter types symbols in order, such as bat,tiger,arrow. First choice earns the most points. After voting closes, keep the top 5 that reach the threshold. This is a simple points (Borda) count; other ranked methods exist.</p><pre>points = {}
+ranking = "bat,tiger,arrow".split(",")
+score = len(ranking)
+for symbol in ranking:
+    points[symbol] = points.get(symbol, 0) + score
+    score = score - 1
+threshold = 2
+best = sorted(points, key=points.get, reverse=True)
+for symbol in best[:5]:
+    if points[symbol] >= threshold:
+        print(symbol, points[symbol])</pre><h3>Skeleton: TCP server</h3><ol><li>import socket</li><li>server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)</li><li>server.bind(("localhost", 10000))</li><li>server.listen(5)</li><li>while True:</li><li>conn, addr = server.accept()</li><li>data = conn.recv(1024)</li><li>text = data.decode()</li><li>conn.sendall(reply.encode())</li><li>conn.close()</li></ol><h3>Skeleton: TCP client</h3><ol><li>import socket</li><li>sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)</li><li>sock.connect(("localhost", 10000))</li><li>sock.sendall(message.encode())</li><li>data = sock.recv(1024)</li><li>print(data.decode())</li><li>sock.close()</li></ol><h3>Skeleton: multithreading</h3><ol><li>import threading</li><li>lock = threading.Lock()</li><li>def handle_client(conn, addr): do all the work for ONE client</li><li>in the server loop: conn, addr = server.accept()</li><li>thread = threading.Thread(target=handle_client, args=(conn, addr))</li><li>thread.start()</li><li>use "with lock:" around shared data</li><li>close conn at the end of handle_client</li></ol><h2 id="q1">Q1: a warehouse notebook</h2><h3>What it is about</h3><p>Clients add, remove and list stock. Most marks are for correct rules and error replies.</p><h3>Why UDP?</h3><p>The server remembers the inventory, not the connections. It handles one datagram at a time, so no two updates can collide and no lock is needed.</p><h3>Flow to remember</h3><p class="flow">receive → split into words → check → update → reply</p>
 <p>Plan: a dictionary holds <code>item → count</code>; a list <code>history</code> remembers which item each <b>successful</b> add/remove touched. "Not Modified 3" = all items minus those in the last 3 history entries. Many clients work without threads, because UDP gets one datagram at a time, each with its sender's address. Use the Lab 4 client.</p>
 <pre># server.py
 import socket
@@ -345,7 +456,7 @@ while True:                            # server always runs
 44-47 Forever: receive, process, send the answer to that same sender.
 48-51 Bad bytes or network errors must not stop the server.</script>
 
-<h2 id="q2">Q2: a cinema box office</h2><h3>What it is about</h3><p>Many users book seats while an admin changes prices and cancels shows.</p><h3>Why TCP with threads and a lock?</h3><p>The server must keep each client connected to push broadcasts. Booking is check then subtract: without a lock, two users could both buy the last seat.</p><h3>Flow to remember</h3><p class="flow">login → menu → choose → bill → y → lock → re-check → save</p>
+<h3>Skeleton: UDP server</h3><ol><li>import socket</li><li>server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</li><li>address = ("127.0.0.1", 2000)</li><li>server.bind(address)</li><li>while True:</li><li>data, client = server.recvfrom(1024)</li><li>text = data.decode()</li><li>process the text and make a reply</li><li>server.sendto(reply.encode(), client)</li></ol><h3>Skeleton: UDP client</h3><ol><li>import socket</li><li>client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)</li><li>address = ("127.0.0.1", 2000)</li><li>message = input()</li><li>client.sendto(message.encode(), address)</li><li>data, server = client.recvfrom(1024)</li><li>print(data.decode())</li><li>client.close()</li></ol><h2 id="q2">Q2: a cinema box office</h2><h3>What it is about</h3><p>Many users book seats while an admin changes prices and cancels shows.</p><h3>Why TCP with threads and a lock?</h3><p>The server must keep each client connected to push broadcasts. Booking is check then subtract: without a lock, two users could both buy the last seat.</p><h3>Flow to remember</h3><p class="flow">login → menu → choose → bill → y → lock → re-check → save</p>
 <p>Use the shared client. Commands: <code>show</code>, <code>2 20</code>, <code>exit</code>; admin (0000): <code>price 2 600</code>, <code>remove 2</code>. The paper's file format is unclear, so I assume each movie line is <code>number/name/price/tickets</code>:</p>
 <pre>2
 1/Donkey King/500/50
@@ -484,7 +595,7 @@ while True:
 95-99 Whatever happens, remove them from the online list.
 101-104 Start the server and give each new client a thread.</script>
 
-<h2 id="link">How it all links</h2>
+<h3>Skeleton: TCP server</h3><ol><li>import socket</li><li>server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)</li><li>server.bind(("localhost", 10000))</li><li>server.listen(5)</li><li>while True:</li><li>conn, addr = server.accept()</li><li>data = conn.recv(1024)</li><li>text = data.decode()</li><li>conn.sendall(reply.encode())</li><li>conn.close()</li></ol><h3>Skeleton: TCP client</h3><ol><li>import socket</li><li>sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)</li><li>sock.connect(("localhost", 10000))</li><li>sock.sendall(message.encode())</li><li>data = sock.recv(1024)</li><li>print(data.decode())</li><li>sock.close()</li></ol><h3>Skeleton: multithreading</h3><ol><li>import threading</li><li>lock = threading.Lock()</li><li>def handle_client(conn, addr): do all the work for ONE client</li><li>in the server loop: conn, addr = server.accept()</li><li>thread = threading.Thread(target=handle_client, args=(conn, addr))</li><li>thread.start()</li><li>use "with lock:" around shared data</li><li>close conn at the end of handle_client</li></ol><h2 id="link">How it all links</h2>
 <p>Lab 4 (UDP messages) → Q1 is the same loop with a dictionary. Lab 5 (TCP connection) → add threads and you get Lab 6 → add shared changing data, a lock and broadcasts and you get Q2.</p>
 <pre>UDP server: socket → bind → loop(recvfrom → process → sendto)
 UDP client: socket → sendto → recvfrom
